@@ -37,7 +37,9 @@ const SCOPES = [
   "invoice",
   "supplier",
   "bookkeeping",
-  "companyinformation"
+  "companyinformation",
+  "order",
+  "offer"
 ];
 
 async function getAuthorizationCode(): Promise<string> {

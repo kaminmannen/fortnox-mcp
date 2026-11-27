@@ -118,7 +118,11 @@ That's it! You can now ask Claude to manage your Fortnox invoices, customers, an
 
 ### Order Management
 - `fortnox_list_orders` - List sales orders with filtering
+- `fortnox_get_order` - Get order details with order rows (ordered/delivered quantities)
 - `fortnox_list_offers` - List offers/quotes with filtering
+- `fortnox_get_offer` - Get offer details with offer rows
+
+> Order and offer tools require the `order` and `offer` scopes. Enable them for your app in the Fortnox Developer Portal and re-authorize (existing tokens do not gain new scopes). The Fortnox company also needs the Order license.
 
 ### Account Management
 - `fortnox_list_accounts` - List chart of accounts
