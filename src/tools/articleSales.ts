@@ -7,6 +7,7 @@ import { periodToDateRange, getPeriodDescription } from "../services/dateHelpers
 import { DatePeriodEnum } from "../schemas/invoices.js";
 import { getCurrentUserId } from "../auth/context.js";
 import { getStateStoreFromEnv, IStateStore } from "../auth/storage/stateStore.js";
+import { monthlyRate } from "../services/currency.js";
 
 /**
  * Article sales statistics.
@@ -59,6 +60,7 @@ interface InvoiceRow {
 
 interface InvoiceDetail {
   DocumentNumber: string;
+  InvoiceDate?: string;
   CustomerNumber: string;
   Cancelled?: boolean;
   Booked?: boolean;
@@ -70,11 +72,14 @@ interface InvoiceDetail {
   InvoiceRows?: InvoiceRow[];
 }
 
-/** The slim form we cache */
+/** The slim form we cache (amounts in the invoice currency, excl. VAT) */
 interface CachedInvoice {
   c: string; // customer number
   x: boolean; // cancelled
-  r: Array<{ a: string; d: string; q: number; u: string; s: number }>; // rows, s = SEK excl. VAT
+  cur: string; // currency
+  dt: string; // invoice date
+  dr: number; // document rate to SEK (fallback)
+  r: Array<{ a: string; d: string; q: number; u: string; s: number }>;
 }
 
 function num(v: number | string | undefined): number {
@@ -86,10 +91,12 @@ function num(v: number | string | undefined): number {
 function slim(inv: InvoiceDetail): CachedInvoice {
   const rate = num(inv.CurrencyRate) || 1;
   const unit = num(inv.CurrencyUnit) || 1;
-  const toSek = inv.Currency && inv.Currency !== "SEK" ? rate / unit : 1;
   return {
     c: inv.CustomerNumber,
     x: !!inv.Cancelled,
+    cur: (inv.Currency || "SEK").toUpperCase(),
+    dt: inv.InvoiceDate || "",
+    dr: inv.Currency && inv.Currency !== "SEK" ? rate / unit : 1,
     r: (inv.InvoiceRows || [])
       .filter((row) => num(row.DeliveredQuantity) !== 0 || num(row.Total) !== 0)
       .map((row) => {
@@ -100,7 +107,7 @@ function slim(inv: InvoiceDetail): CachedInvoice {
           d: (row.Description || "").trim(),
           q: num(row.DeliveredQuantity),
           u: row.Unit || "",
-          s: Math.round(total * toSek * 100) / 100
+          s: Math.round(total * 100) / 100
         };
       })
   };
@@ -160,7 +167,7 @@ export function registerArticleSalesTools(server: McpServer): void {
       title: "Article Sales Statistics",
       description: `Top-selling articles by quantity and by amount, aggregated from invoice rows.
 
-Reads every invoice in the period (amounts in SEK excluding VAT, credit notes subtracted, cancelled invoices skipped).
+Reads every invoice in the period (amounts in SEK excluding VAT, foreign currency converted with the Riksbank monthly average rate for the invoice month, credit notes subtracted, cancelled invoices skipped).
 Default period: the last 12 months. The first run for a period can take 1-3 minutes; booked invoices are cached afterwards.
 Use exclude_customer_numbers to leave out internal group invoicing.`,
       inputSchema: ArticleSalesSchema,
@@ -198,28 +205,33 @@ Use exclude_customer_numbers to leave out internal group invoicing.`,
         try { store = getStateStoreFromEnv(); } catch { store = null; }
 
         const agg = new Map<string, { article: string; description: string; unit: string; quantity: number; amount: number; invoices: number }>();
-        let processed = 0, cacheHits = 0, rowsWithoutArticle = 0, amountWithoutArticle = 0;
+        let processed = 0, cacheHits = 0, rowsWithoutArticle = 0, amountWithoutArticle = 0, foreignInvoices = 0;
         let truncated = false;
 
         for (const item of invoices) {
           if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; break; }
-          const key = userId ? `inv:${userId.split(":")[0]}:${item.DocumentNumber}` : null;
+          const key = userId ? `inv2:${userId.split(":")[0]}:${item.DocumentNumber}` : null;
           const { inv, fromCache } = await getInvoiceRows(item.DocumentNumber, key, store);
           if (fromCache) cacheHits++;
           processed++;
           if (inv.x) continue;
+          let fx = 1;
+          if (inv.cur !== "SEK") {
+            fx = (await monthlyRate(inv.cur, inv.dt)) || inv.dr || 1;
+            foreignInvoices++;
+          }
           const seen = new Set<string>();
           for (const row of inv.r) {
             let k = row.a;
             if (!k) {
               rowsWithoutArticle++;
-              amountWithoutArticle += row.s;
+              amountWithoutArticle += row.s * fx;
               if (!params.include_rows_without_article || !row.d) continue;
               k = `(fritext) ${row.d.slice(0, 60)}`;
             }
             const cur = agg.get(k) || { article: row.a || "", description: row.d, unit: row.u, quantity: 0, amount: 0, invoices: 0 };
             cur.quantity += row.q;
-            cur.amount += row.s;
+            cur.amount += row.s * fx;
             if (!cur.description && row.d) cur.description = row.d;
             if (!cur.unit && row.u) cur.unit = row.u;
             if (!seen.has(k)) { cur.invoices++; seen.add(k); }
@@ -239,6 +251,8 @@ Use exclude_customer_numbers to leave out internal group invoicing.`,
           invoices_analyzed: processed,
           invoices_excluded: list.items.length - invoices.length,
           cache_hits: cacheHits,
+          foreign_currency_invoices: foreignInvoices,
+          exchange_rates: "Foreign currency converted to SEK with the Riksbank monthly average for each invoice month",
           truncated,
           truncation_reason: truncated
             ? `Time budget reached after ${processed} of ${invoices.length} invoices. Run again to continue: already-read invoices are cached.`

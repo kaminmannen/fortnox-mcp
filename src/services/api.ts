@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
+import { normalizeItemsToSek } from "./currency.js";
 import { getTokenProvider } from "../auth/index.js";
 import { getCurrentUserId } from "../auth/context.js";
 import {
@@ -215,31 +216,6 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
- * Convert amounts on list items in a foreign currency to SEK using the
- * document's own exchange rate (CurrencyRate per CurrencyUnit), so that
- * analytics never add EUR and SEK together. Items without a rate (e.g. order
- * list items) are returned unchanged. The original values are kept.
- */
-export function normalizeCurrencyToSek<T>(item: T): T {
-  const rec = item as unknown as Record<string, unknown>;
-  if (!rec || typeof rec !== "object") return item;
-  const currency = rec.Currency as string | undefined;
-  if (!currency || currency === "SEK") return item;
-  const rate = Number(String(rec.CurrencyRate ?? "").replace(",", "."));
-  const unit = Number(String(rec.CurrencyUnit ?? "1").replace(",", ".")) || 1;
-  if (!Number.isFinite(rate) || rate <= 0) return item;
-  const factor = rate / unit;
-  const out: Record<string, unknown> = { ...rec, OriginalCurrency: currency, Currency: "SEK", ExchangeRateToSek: factor };
-  for (const field of ["Total", "Balance", "TotalVAT", "Net"]) {
-    if (typeof rec[field] === "number") {
-      out[`Original${field}`] = rec[field];
-      out[field] = Math.round((rec[field] as number) * factor * 100) / 100;
-    }
-  }
-  return out as unknown as T;
-}
-
-/**
  * Fetch all pages of a paginated Fortnox API endpoint
  *
  * This function automatically paginates through all results from a Fortnox endpoint.
@@ -301,7 +277,7 @@ export async function fetchAllPages<T, R>(
       page
     });
 
-    const items = extractItems(response).map((item) => normalizeCurrencyToSek(item));
+    const items = await normalizeItemsToSek(extractItems(response));
     total = extractTotal(response);
 
     if (items.length === 0) {
