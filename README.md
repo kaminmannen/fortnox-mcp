@@ -124,6 +124,16 @@ That's it! You can now ask Claude to manage your Fortnox invoices, customers, an
 
 > Order and offer tools require the `order` and `offer` scopes. Enable them for your app in the Fortnox Developer Portal and re-authorize (existing tokens do not gain new scopes). The Fortnox company also needs the Order license.
 
+### Article Management
+- `fortnox_list_articles` - Search the article register
+- `fortnox_get_article` - Article details incl. stock and prices
+- `fortnox_create_article` - Create article
+- `fortnox_update_article` - Update article fields
+- `fortnox_update_article_price` - Set sales price in a price list
+- `fortnox_article_sales` - Top articles by quantity and amount (from invoice rows)
+
+> Article tools require the `article` scope and price updates the `price` scope.
+
 ### Account Management
 - `fortnox_list_accounts` - List chart of accounts
 - `fortnox_get_account` - Get account details

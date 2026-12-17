@@ -56,5 +56,7 @@ export const FORTNOX_SCOPES = [
   "supplier",
   "bookkeeping",
   "order",
-  "offer"
+  "offer",
+  "article",
+  "price"
 ];
