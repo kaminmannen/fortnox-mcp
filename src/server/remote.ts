@@ -19,6 +19,7 @@ import { registerVoucherTools } from "../tools/vouchers.js";
 import { registerCompanyTools } from "../tools/company.js";
 import { registerAnalyticsTools } from "../tools/analytics.js";
 import { registerOrderTools } from "../tools/orders.js";
+import { registerSalesByReferenceTools } from "../tools/salesByReference.js";
 import { registerArticleCompareTools } from "../tools/articleCompare.js";
 import { registerAuditTools } from "../tools/audit.js";
 import { registerArticleTools } from "../tools/articles.js";
@@ -121,6 +122,7 @@ export function createRemoteServer(options: RemoteServerOptions): Express {
   registerArticleTools(mcpServer);
   registerAuditTools(mcpServer);
   registerArticleCompareTools(mcpServer);
+  registerSalesByReferenceTools(mcpServer);
   registerBIAnalyticsTools(mcpServer);
 
   // Protected MCP endpoint

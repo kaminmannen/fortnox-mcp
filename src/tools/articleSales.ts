@@ -69,12 +69,17 @@ interface InvoiceDetail {
   CurrencyRate?: number | string;
   CurrencyUnit?: number | string;
   VATIncluded?: boolean;
+  OurReference?: string;
+  Total?: number | string;
+  TotalVAT?: number | string;
   InvoiceRows?: InvoiceRow[];
 }
 
 /** The slim form we cache (amounts in the invoice currency, excl. VAT) */
-interface CachedInvoice {
+export interface CachedInvoice {
   c: string; // customer number
+  o?: string; // our reference
+  t?: number; // invoice total excl. VAT (invoice currency)
   x: boolean; // cancelled
   cur: string; // currency
   dt: string; // invoice date
@@ -93,6 +98,8 @@ function slim(inv: InvoiceDetail): CachedInvoice {
   const unit = num(inv.CurrencyUnit) || 1;
   return {
     c: inv.CustomerNumber,
+    o: (inv.OurReference || "").trim(),
+    t: Math.round((num(inv.Total) - num(inv.TotalVAT)) * 100) / 100,
     x: !!inv.Cancelled,
     cur: (inv.Currency || "SEK").toUpperCase(),
     dt: inv.InvoiceDate || "",
@@ -124,15 +131,17 @@ function defaultRange(): { from: string; to: string } {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getInvoiceRows(
+export async function getInvoiceRows(
   docNo: string,
   cacheKey: string | null,
-  store: IStateStore | null
+  store: IStateStore | null,
+  needHeader = false
 ): Promise<{ inv: CachedInvoice; fromCache: boolean }> {
   if (store && cacheKey) {
     try {
       const hit = await store.get<CachedInvoice>(cacheKey);
-      if (hit) return { inv: hit, fromCache: true };
+      // Older cache entries lack header fields (our reference, total)
+      if (hit && (!needHeader || hit.o !== undefined)) return { inv: hit, fromCache: true };
     } catch {
       /* cache is best-effort */
     }
