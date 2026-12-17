@@ -148,7 +148,7 @@ export async function getInvoiceRows(
   }
 
   let lastError: unknown;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     try {
       const res = await fortnoxRequest<{ Invoice: InvoiceDetail }>(
         `/3/invoices/${encodeURIComponent(docNo)}`
@@ -163,7 +163,7 @@ export async function getInvoiceRows(
       lastError = error;
       const msg = error instanceof Error ? error.message : String(error);
       if (!/rate limit|429/i.test(msg)) throw error;
-      await sleep(2000 * (attempt + 1));
+      await sleep(3000 + 1000 * attempt);
     }
   }
   throw lastError;

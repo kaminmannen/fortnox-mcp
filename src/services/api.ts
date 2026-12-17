@@ -12,34 +12,17 @@ import {
   FETCH_ALL_DELAY_MS
 } from "../constants.js";
 
-// Rate limiting state
-let requestTimestamps: number[] = [];
+// Rate limiting state: requests are given evenly spaced start slots
+// (a little under Fortnox's 25 requests / 5 s), which is also safe when
+// several requests are waiting concurrently.
+const MIN_SPACING_MS = Math.ceil(RATE_LIMIT_WINDOW_MS / Math.max(1, RATE_LIMIT_REQUESTS - 3));
+let nextSlot = 0;
 
-/**
- * Simple rate limiter for Fortnox API (25 requests per 5 seconds)
- */
 async function waitForRateLimit(): Promise<void> {
   const now = Date.now();
-
-  // Remove timestamps outside the window
-  requestTimestamps = requestTimestamps.filter(
-    (ts) => now - ts < RATE_LIMIT_WINDOW_MS
-  );
-
-  // If at limit, wait for oldest request to expire
-  if (requestTimestamps.length >= RATE_LIMIT_REQUESTS) {
-    const oldestTimestamp = requestTimestamps[0];
-    const waitTime = RATE_LIMIT_WINDOW_MS - (now - oldestTimestamp) + 50; // +50ms buffer
-    if (waitTime > 0) {
-      await new Promise((resolve) => setTimeout(resolve, waitTime));
-    }
-    // Clean up again after waiting
-    requestTimestamps = requestTimestamps.filter(
-      (ts) => Date.now() - ts < RATE_LIMIT_WINDOW_MS
-    );
-  }
-
-  requestTimestamps.push(Date.now());
+  const slot = Math.max(now, nextSlot);
+  nextSlot = slot + MIN_SPACING_MS;
+  if (slot > now) await new Promise((resolve) => setTimeout(resolve, slot - now));
 }
 
 /**
