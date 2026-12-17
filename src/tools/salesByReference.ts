@@ -13,7 +13,7 @@ import { getInvoiceRows } from "./articleSales.js";
  * per calendar or financial year. Reads invoice details (cached when booked).
  */
 
-const TIME_BUDGET_MS = 240_000;
+const TIME_BUDGET_MS = 170_000;
 
 const Schema = z.object({
   from_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Start date (YYYY-MM-DD). Default: 2000-01-01 (all invoices)"),

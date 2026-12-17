@@ -17,7 +17,7 @@ import { monthlyRate } from "../services/currency.js";
  * cached in the shared state store so repeated questions are fast.
  */
 
-const TIME_BUDGET_MS = 240_000; // stay well inside the serverless function limit
+const TIME_BUDGET_MS = 170_000; // stay well inside the serverless function limit
 const CACHE_TTL_SECONDS = 60 * 24 * 3600; // 60 days
 
 const ArticleSalesSchema = z.object({
