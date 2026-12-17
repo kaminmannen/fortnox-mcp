@@ -50,7 +50,8 @@ export async function fortnoxRequest<T>(
   endpoint: string,
   method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
   data?: unknown,
-  params?: Record<string, string | number | boolean | undefined>
+  params?: Record<string, string | number | boolean | undefined>,
+  options?: { raw?: boolean }
 ): Promise<T> {
   await waitForRateLimit();
 
@@ -77,15 +78,19 @@ export async function fortnoxRequest<T>(
     headers: {
       "Authorization": `Bearer ${accessToken}`,
       "Content-Type": "application/json",
-      "Accept": "application/json"
+      "Accept": options?.raw ? "*/*" : "application/json"
     },
     timeout: 30000,
+    responseType: options?.raw ? "arraybuffer" : undefined,
     params: Object.keys(cleanParams).length > 0 ? cleanParams : undefined,
     data
   };
 
   try {
     const response = await axios(config);
+    if (options?.raw) {
+      return Buffer.from(response.data as ArrayBuffer).toString("latin1") as unknown as T;
+    }
     return response.data;
   } catch (error) {
     throw handleApiError(error, endpoint);
