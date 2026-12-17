@@ -78,9 +78,14 @@ export class UpstashStateStore implements IStateStore {
 /**
  * Pick a state store based on the same environment detection as token storage.
  */
+let sharedMemoryStore: MemoryStateStore | null = null;
+function memoryStore(): MemoryStateStore {
+  return (sharedMemoryStore ||= new MemoryStateStore());
+}
+
 export function getStateStoreFromEnv(): IStateStore {
   const type = process.env.TOKEN_STORAGE;
-  if (type === "memory") return new MemoryStateStore();
+  if (type === "memory") return memoryStore();
   if (
     type === "vercel-kv" ||
     type === "upstash-redis" ||
@@ -90,5 +95,5 @@ export function getStateStoreFromEnv(): IStateStore {
     return new UpstashStateStore();
   }
   console.error("[StateStore] Warning: Using in-memory OAuth state. Logins will fail on serverless platforms.");
-  return new MemoryStateStore();
+  return memoryStore();
 }

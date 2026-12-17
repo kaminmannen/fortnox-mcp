@@ -42,6 +42,7 @@ import { registerCompanyTools } from "./tools/company.js";
 import { registerAnalyticsTools } from "./tools/analytics.js";
 import { registerSupplierInvoiceTools } from "./tools/supplierInvoices.js";
 import { registerOrderTools } from "./tools/orders.js";
+import { registerArticleCompareTools } from "./tools/articleCompare.js";
 import { registerAuditTools } from "./tools/audit.js";
 import { registerArticleTools } from "./tools/articles.js";
 import { registerArticleSalesTools } from "./tools/articleSales.js";
@@ -65,6 +66,7 @@ function createMcpServer(): McpServer {
   registerArticleSalesTools(server);
   registerArticleTools(server);
   registerAuditTools(server);
+  registerArticleCompareTools(server);
   registerBIAnalyticsTools(server);
 
   return server;

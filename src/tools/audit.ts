@@ -71,10 +71,11 @@ Default accounts 3000-3999: 3000-3799 = net sales, 3800-3999 = other operating i
         for (const fy of years) {
           const sie = await fortnoxRequest<string>(`/3/sie/1`, "GET", undefined, { financialyear: fy.Id }, { raw: true });
           const names: Record<string, string> = {};
+          const cp437 = (s: string) => s.replace(/[\x80-\xff]/g, (ch) => ({ "\x86": "å", "\x84": "ä", "\x94": "ö", "\x8f": "Å", "\x8e": "Ä", "\x99": "Ö", "\x82": "é", "\x81": "ü", "\x9a": "Ü" } as Record<string, string>)[ch] ?? ch);
           const accounts: Record<string, { name: string; amount: number }> = {};
           for (const line of sie.split(/\r?\n/)) {
             const k = line.match(/^#KONTO\s+(\d{4})\s+"?([^"]*)"?/);
-            if (k) { names[k[1]] = k[2].trim(); continue; }
+            if (k) { names[k[1]] = cp437(k[2].trim()); continue; }
             const r = line.match(/^#RES\s+0\s+(\d{4})\s+(-?[\d.]+)/);
             if (r) {
               const acc = Number(r[1]);
