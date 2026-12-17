@@ -15,11 +15,14 @@ import { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { ITokenStorage } from "./storage/types.js";
 import { DatabaseTokenProvider } from "./databaseProvider.js";
 import { FORTNOX_SCOPES } from "./credentials.js";
+import { IStateStore, getStateStoreFromEnv } from "./storage/stateStore.js";
 
 // JWT configuration
 const JWT_ALGORITHM = "HS256";
 const ACCESS_TOKEN_EXPIRES_IN = 3600; // 1 hour
 const REFRESH_TOKEN_EXPIRES_IN = 90 * 24 * 3600; // 90 days
+const PENDING_AUTH_TTL = 10 * 60; // 10 minutes
+const AUTH_CODE_TTL = 5 * 60; // 5 minutes
 
 // Links MCP <-> Fortnox OAuth
 interface PendingAuthorization {
@@ -55,12 +58,11 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
   private jwtSecret: Uint8Array;
   private serverUrl: string;
   private tokenProvider: DatabaseTokenProvider;
-  private _clientsStore: InMemoryClientsStore;
+  private _clientsStore: PersistentClientsStore;
 
-  // State storage (should use Redis/DB in production)
-  private pendingAuthorizations: Map<string, PendingAuthorization> = new Map();
-  private issuedCodes: Map<string, IssuedCode> = new Map();
-  private revokedTokens: Set<string> = new Set();
+  // Shared state store (Redis in production) so the OAuth flow works when
+  // successive requests hit different serverless instances.
+  private state: IStateStore;
 
   // Skip local PKCE validation since we handle it ourselves
   skipLocalPkceValidation = false;
@@ -68,12 +70,14 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
   constructor(
     jwtSecret: string,
     serverUrl: string,
-    tokenStorage: ITokenStorage
+    tokenStorage: ITokenStorage,
+    stateStore: IStateStore = getStateStoreFromEnv()
   ) {
     this.jwtSecret = new TextEncoder().encode(jwtSecret);
     this.serverUrl = serverUrl;
     this.tokenProvider = new DatabaseTokenProvider(tokenStorage);
-    this._clientsStore = new InMemoryClientsStore();
+    this.state = stateStore;
+    this._clientsStore = new PersistentClientsStore(stateStore);
   }
 
   get clientsStore(): OAuthRegisteredClientsStore {
@@ -93,15 +97,13 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     const oauthState = crypto.randomUUID();
 
     // Store pending authorization
-    this.pendingAuthorizations.set(oauthState, {
+    const pendingAuth: PendingAuthorization = {
       mcpClient: client,
       mcpParams: params,
       codeChallenge: params.codeChallenge,
       createdAt: Date.now(),
-    });
-
-    // Clean up old pending authorizations (older than 10 minutes)
-    this.cleanupPendingAuthorizations();
+    };
+    await this.state.set(`pending:${oauthState}`, pendingAuth, PENDING_AUTH_TTL);
 
     // Redirect to Fortnox OAuth
     const fortnoxAuthUrl = this.tokenProvider.getAuthorizationUrl(
@@ -118,13 +120,13 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     state: string
   ): Promise<{ redirectUri: string; code: string; state?: string }> {
     // Look up pending authorization
-    const pending = this.pendingAuthorizations.get(state);
+    const pending = await this.state.get<PendingAuthorization>(`pending:${state}`);
     if (!pending) {
       throw new Error("Invalid or expired OAuth state");
     }
 
-    // Remove from pending
-    this.pendingAuthorizations.delete(state);
+    // Remove from pending (one-time use)
+    await this.state.delete(`pending:${state}`);
 
     // Exchange Fortnox code for tokens
     // Generate a unique user ID based on client ID and a random component
@@ -138,17 +140,15 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
 
     // Issue our own authorization code
     const mcpAuthCode = crypto.randomUUID();
-    this.issuedCodes.set(mcpAuthCode, {
+    const issuedCode: IssuedCode = {
       userId,
       clientId: pending.mcpClient.client_id,
       codeChallenge: pending.codeChallenge,
       redirectUri: pending.mcpParams.redirectUri,
       scopes: pending.mcpParams.scopes || [],
       createdAt: Date.now(),
-    });
-
-    // Clean up old codes
-    this.cleanupIssuedCodes();
+    };
+    await this.state.set(`code:${mcpAuthCode}`, issuedCode, AUTH_CODE_TTL);
 
     return {
       redirectUri: pending.mcpParams.redirectUri,
@@ -161,7 +161,7 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     _client: OAuthClientInformationFull,
     authorizationCode: string
   ): Promise<string> {
-    const issued = this.issuedCodes.get(authorizationCode);
+    const issued = await this.state.get<IssuedCode>(`code:${authorizationCode}`);
     if (!issued) {
       throw new Error("Invalid authorization code");
     }
@@ -175,7 +175,7 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     _redirectUri?: string,
     _resource?: URL
   ): Promise<OAuthTokens> {
-    const issued = this.issuedCodes.get(authorizationCode);
+    const issued = await this.state.get<IssuedCode>(`code:${authorizationCode}`);
     if (!issued) {
       throw new Error("Invalid authorization code");
     }
@@ -186,7 +186,7 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     }
 
     // Remove used code
-    this.issuedCodes.delete(authorizationCode);
+    await this.state.delete(`code:${authorizationCode}`);
 
     // Check if code is expired (5 minutes)
     if (Date.now() - issued.createdAt > 5 * 60 * 1000) {
@@ -211,7 +211,7 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     }
 
     // Check if revoked
-    if (this.revokedTokens.has(refreshToken)) {
+    if (await this.isRevoked(refreshToken)) {
       throw new Error("Token has been revoked");
     }
 
@@ -225,7 +225,7 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     // Check if revoked
-    if (this.revokedTokens.has(token)) {
+    if (await this.isRevoked(token)) {
       throw new Error("Token has been revoked");
     }
 
@@ -246,7 +246,11 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
     _client: OAuthClientInformationFull,
     request: OAuthTokenRevocationRequest
   ): Promise<void> {
-    this.revokedTokens.add(request.token);
+    await this.state.set(`revoked:${hashToken(request.token)}`, true, REFRESH_TOKEN_EXPIRES_IN);
+  }
+
+  private async isRevoked(token: string): Promise<boolean> {
+    return (await this.state.get<boolean>(`revoked:${hashToken(token)}`)) === true;
   }
 
   private async issueTokens(
@@ -322,41 +326,23 @@ export class FortnoxProxyOAuthProvider implements OAuthServerProvider {
       throw new Error("Invalid token");
     }
   }
-
-  private cleanupPendingAuthorizations(): void {
-    const maxAge = 10 * 60 * 1000; // 10 minutes
-    const now = Date.now();
-
-    for (const [state, pending] of this.pendingAuthorizations) {
-      if (now - pending.createdAt > maxAge) {
-        this.pendingAuthorizations.delete(state);
-      }
-    }
-  }
-
-  private cleanupIssuedCodes(): void {
-    const maxAge = 5 * 60 * 1000; // 5 minutes
-    const now = Date.now();
-
-    for (const [code, issued] of this.issuedCodes) {
-      if (now - issued.createdAt > maxAge) {
-        this.issuedCodes.delete(code);
-      }
-    }
-  }
 }
 
-// Dynamic client registration store
-class InMemoryClientsStore implements OAuthRegisteredClientsStore {
-  private clients: Map<string, OAuthClientInformationFull> = new Map();
+function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
 
-  getClient(clientId: string): OAuthClientInformationFull | undefined {
-    return this.clients.get(clientId);
+// Dynamic client registration store, persisted in the shared state store
+class PersistentClientsStore implements OAuthRegisteredClientsStore {
+  constructor(private state: IStateStore) {}
+
+  async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
+    return (await this.state.get<OAuthClientInformationFull>(`client:${clientId}`)) ?? undefined;
   }
 
-  registerClient(
+  async registerClient(
     client: Omit<OAuthClientInformationFull, "client_id" | "client_id_issued_at">
-  ): OAuthClientInformationFull {
+  ): Promise<OAuthClientInformationFull> {
     const clientId = `client_${crypto.randomUUID()}`;
     const fullClient: OAuthClientInformationFull = {
       ...client,
@@ -364,7 +350,7 @@ class InMemoryClientsStore implements OAuthRegisteredClientsStore {
       client_id_issued_at: Math.floor(Date.now() / 1000),
     };
 
-    this.clients.set(clientId, fullClient);
+    await this.state.set(`client:${clientId}`, fullClient);
     return fullClient;
   }
 }
