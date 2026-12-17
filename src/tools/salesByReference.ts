@@ -68,13 +68,14 @@ Reads every invoice in the period; booked invoices are cached, so the first run 
         const periods = new Set<string>();
         let processed = 0, cacheHits = 0, truncated = false;
 
-        for (const item of invoices) {
-          if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; break; }
+        // Read invoices with a small worker pool: cache reads run in parallel,
+        // Fortnox calls are throttled by the shared rate limiter (25 req / 5 s).
+        const add = async (item: ListItem) => {
           const key = userId ? `inv2:${userId.split(":")[0]}:${item.DocumentNumber}` : null;
           const { inv, fromCache } = await getInvoiceRows(item.DocumentNumber, key, store, true);
           if (fromCache) cacheHits++;
           processed++;
-          if (inv.x) continue;
+          if (inv.x) return;
           const fx = inv.cur !== "SEK" ? ((await monthlyRate(inv.cur, inv.dt)) || inv.dr || 1) : 1;
           const amount = (inv.t ?? inv.r.reduce((s, r) => s + r.s, 0)) * fx;
           const ref = inv.o || "(ingen referens)";
@@ -85,7 +86,15 @@ Reads every invoice in the period; booked invoices are cached, so the first run 
           cur.invoices++;
           cur.by_period[per] = (cur.by_period[per] || 0) + amount;
           agg.set(ref.toLowerCase(), cur);
-        }
+        };
+        let next = 0;
+        const worker = async () => {
+          while (next < invoices.length) {
+            if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; return; }
+            await add(invoices[next++]);
+          }
+        };
+        await Promise.all(Array.from({ length: 6 }, worker));
 
         const periodList = [...periods].sort();
         const refs = [...agg.values()]
